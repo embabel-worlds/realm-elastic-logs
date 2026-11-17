@@ -1,0 +1,172 @@
+# A service's failures, counted where the logs already are. The cluster groups EVERY event that
+# carries a stack trace by what failed (the root cause's exception and the frame that threw it) in
+# one search, and returns one row per failure with one sample event: the count is over all of them,
+# however many, and only one stack trace per failure crosses the wire.
+#
+# What failed is read from the event's text by a runtime field, so nothing has to change in how the
+# logs are shipped: the last "Caused by:" (or the first exception when there is none) and the first
+# frame under it. The events are those of a log shipper that keeps a stack trace with the line that
+# logged it (Filebeat's multiline, which marks them ) and stamps the pod's
+# labels (): the version label is the commit that was running.
+#
+# A count cannot take a time range from the query (a bucket has no single timestamp to check it
+# against), so each window is its own producer.
+
+- name: logFailuresLastHour
+  kind: elasticsearch
+  index: "pod-logs*"
+  connection:
+    endpointEnv: LOGS_ES_URL
+    apiKeyEnv: LOGS_ES_API_KEY
+    usernameEnv: LOGS_ES_USERNAME
+    passwordEnv: LOGS_ES_PASSWORD
+    timeoutSeconds: 60
+  retrieval:
+    mode: bm25
+    # The key is the service's name, matched exactly against the label, deployment or service name the events carry.
+    fields: ["kubernetes.labels.app_kubernetes_io/name", "kubernetes.labels.app", "kubernetes.deployment.name", "service.name"]
+  hits:
+    anchorKeyField: service
+  pushdown:
+    - { property: namespace, ops: [EQUALS], expr: kubernetes.namespace }
+    - { property: version, ops: [EQUALS], expr: "kubernetes.labels.app_kubernetes_io/version" }
+  aggregate:
+    # Only events that carry a stack trace (the shipper joined the trace to the line that logged it), in the last hour.
+    filter: [{ term: { log.flags: multiline } }, { range: { "@timestamp": { gte: "now-1h" } } }]
+    runtimeMappings:
+      failure:
+        type: keyword
+        script:
+          source: "String m = params._source.message; if (m == null) { return; } String n = \"\" + (char) 10; String t = n + (char) 9 + \"at \"; String cb = n + \"Caused by: \"; int c = m.lastIndexOf(cb); int s; if (c >= 0) { s = c + cb.length(); } else { int a = m.indexOf(t); if (a < 1) { return; } s = m.lastIndexOf(n, a - 1) + 1; } int nl = m.indexOf(n, s); if (nl < 0) { nl = m.length(); } int e = m.indexOf(\":\", s); if (e < 0 || e > nl) { e = nl; } String ex = m.substring(s, e).trim(); int at = m.indexOf(t, s); String fr = \"\"; if (at >= 0) { int fe = m.indexOf(n, at + 1); if (fe < 0) { fe = m.length(); } fr = m.substring(at + t.length(), fe).trim(); } if (ex.length() == 0) { return; } emit(ex + \" at \" + fr);"
+    groupBy: { field: failure, size: 500, property: failure, order: [{ _count: desc }, { _key: asc }] }
+    countField: occurrences
+    metrics:
+      pods: { cardinality: { field: kubernetes.pod.name } }
+      firstSeen: { min: { field: "@timestamp" } }
+      lastSeen: { max: { field: "@timestamp" } }
+      versions: { terms: { field: "kubernetes.labels.app_kubernetes_io/version", size: 5 } }
+      namespaces: { terms: { field: kubernetes.namespace, size: 5 } }
+      sample: { top_hits: { size: 1, sort: [{ "@timestamp": desc }], _source: [message, kubernetes.pod.name] } }
+    project:
+      content: "sample.hits.hits[0]._source.message"
+      samplePod: "sample.hits.hits[0]._source.kubernetes.pod.name"
+      firstSeenAt: "firstSeen.value_as_string"
+      lastSeenAt: "lastSeen.value_as_string"
+  cache: { kind: ttl, seconds: 30 }
+
+- name: logFailuresLastDay
+  kind: elasticsearch
+  index: "pod-logs*"
+  connection:
+    endpointEnv: LOGS_ES_URL
+    apiKeyEnv: LOGS_ES_API_KEY
+    usernameEnv: LOGS_ES_USERNAME
+    passwordEnv: LOGS_ES_PASSWORD
+    timeoutSeconds: 60
+  retrieval:
+    mode: bm25
+    # The key is the service's name, matched exactly against the label, deployment or service name the events carry.
+    fields: ["kubernetes.labels.app_kubernetes_io/name", "kubernetes.labels.app", "kubernetes.deployment.name", "service.name"]
+  hits:
+    anchorKeyField: service
+  pushdown:
+    - { property: namespace, ops: [EQUALS], expr: kubernetes.namespace }
+    - { property: version, ops: [EQUALS], expr: "kubernetes.labels.app_kubernetes_io/version" }
+  aggregate:
+    # Only events that carry a stack trace (the shipper joined the trace to the line that logged it), in the last 24 hours.
+    filter: [{ term: { log.flags: multiline } }, { range: { "@timestamp": { gte: "now-24h" } } }]
+    runtimeMappings:
+      failure:
+        type: keyword
+        script:
+          source: "String m = params._source.message; if (m == null) { return; } String n = \"\" + (char) 10; String t = n + (char) 9 + \"at \"; String cb = n + \"Caused by: \"; int c = m.lastIndexOf(cb); int s; if (c >= 0) { s = c + cb.length(); } else { int a = m.indexOf(t); if (a < 1) { return; } s = m.lastIndexOf(n, a - 1) + 1; } int nl = m.indexOf(n, s); if (nl < 0) { nl = m.length(); } int e = m.indexOf(\":\", s); if (e < 0 || e > nl) { e = nl; } String ex = m.substring(s, e).trim(); int at = m.indexOf(t, s); String fr = \"\"; if (at >= 0) { int fe = m.indexOf(n, at + 1); if (fe < 0) { fe = m.length(); } fr = m.substring(at + t.length(), fe).trim(); } if (ex.length() == 0) { return; } emit(ex + \" at \" + fr);"
+    groupBy: { field: failure, size: 500, property: failure, order: [{ _count: desc }, { _key: asc }] }
+    countField: occurrences
+    metrics:
+      pods: { cardinality: { field: kubernetes.pod.name } }
+      firstSeen: { min: { field: "@timestamp" } }
+      lastSeen: { max: { field: "@timestamp" } }
+      versions: { terms: { field: "kubernetes.labels.app_kubernetes_io/version", size: 5 } }
+      namespaces: { terms: { field: kubernetes.namespace, size: 5 } }
+      sample: { top_hits: { size: 1, sort: [{ "@timestamp": desc }], _source: [message, kubernetes.pod.name] } }
+    project:
+      content: "sample.hits.hits[0]._source.message"
+      samplePod: "sample.hits.hits[0]._source.kubernetes.pod.name"
+      firstSeenAt: "firstSeen.value_as_string"
+      lastSeenAt: "lastSeen.value_as_string"
+  cache: { kind: ttl, seconds: 30 }
+
+- name: logFailuresLastWeek
+  kind: elasticsearch
+  index: "pod-logs*"
+  connection:
+    endpointEnv: LOGS_ES_URL
+    apiKeyEnv: LOGS_ES_API_KEY
+    usernameEnv: LOGS_ES_USERNAME
+    passwordEnv: LOGS_ES_PASSWORD
+    timeoutSeconds: 60
+  retrieval:
+    mode: bm25
+    # The key is the service's name, matched exactly against the label, deployment or service name the events carry.
+    fields: ["kubernetes.labels.app_kubernetes_io/name", "kubernetes.labels.app", "kubernetes.deployment.name", "service.name"]
+  hits:
+    anchorKeyField: service
+  pushdown:
+    - { property: namespace, ops: [EQUALS], expr: kubernetes.namespace }
+    - { property: version, ops: [EQUALS], expr: "kubernetes.labels.app_kubernetes_io/version" }
+  aggregate:
+    # Only events that carry a stack trace (the shipper joined the trace to the line that logged it), in the last 7 days.
+    filter: [{ term: { log.flags: multiline } }, { range: { "@timestamp": { gte: "now-7d" } } }]
+    runtimeMappings:
+      failure:
+        type: keyword
+        script:
+          source: "String m = params._source.message; if (m == null) { return; } String n = \"\" + (char) 10; String t = n + (char) 9 + \"at \"; String cb = n + \"Caused by: \"; int c = m.lastIndexOf(cb); int s; if (c >= 0) { s = c + cb.length(); } else { int a = m.indexOf(t); if (a < 1) { return; } s = m.lastIndexOf(n, a - 1) + 1; } int nl = m.indexOf(n, s); if (nl < 0) { nl = m.length(); } int e = m.indexOf(\":\", s); if (e < 0 || e > nl) { e = nl; } String ex = m.substring(s, e).trim(); int at = m.indexOf(t, s); String fr = \"\"; if (at >= 0) { int fe = m.indexOf(n, at + 1); if (fe < 0) { fe = m.length(); } fr = m.substring(at + t.length(), fe).trim(); } if (ex.length() == 0) { return; } emit(ex + \" at \" + fr);"
+    groupBy: { field: failure, size: 500, property: failure, order: [{ _count: desc }, { _key: asc }] }
+    countField: occurrences
+    metrics:
+      pods: { cardinality: { field: kubernetes.pod.name } }
+      firstSeen: { min: { field: "@timestamp" } }
+      lastSeen: { max: { field: "@timestamp" } }
+      versions: { terms: { field: "kubernetes.labels.app_kubernetes_io/version", size: 5 } }
+      namespaces: { terms: { field: kubernetes.namespace, size: 5 } }
+      sample: { top_hits: { size: 1, sort: [{ "@timestamp": desc }], _source: [message, kubernetes.pod.name] } }
+    project:
+      content: "sample.hits.hits[0]._source.message"
+      samplePod: "sample.hits.hits[0]._source.kubernetes.pod.name"
+      firstSeenAt: "firstSeen.value_as_string"
+      lastSeenAt: "lastSeen.value_as_string"
+  cache: { kind: ttl, seconds: 30 }
+
+# How much of a service's log the store holds: the check that the logs are there at all.
+- name: logTotals
+  kind: elasticsearch
+  index: "pod-logs*"
+  connection:
+    endpointEnv: LOGS_ES_URL
+    apiKeyEnv: LOGS_ES_API_KEY
+    usernameEnv: LOGS_ES_USERNAME
+    passwordEnv: LOGS_ES_PASSWORD
+    timeoutSeconds: 60
+  retrieval:
+    mode: bm25
+    # The key is the service's name, matched exactly against the label, deployment or service name the events carry.
+    fields: ["kubernetes.labels.app_kubernetes_io/name", "kubernetes.labels.app", "kubernetes.deployment.name", "service.name"]
+  hits:
+    anchorKeyField: service
+  pushdown:
+    - { property: namespace, ops: [EQUALS], expr: kubernetes.namespace }
+    - { property: version, ops: [EQUALS], expr: "kubernetes.labels.app_kubernetes_io/version" }
+  aggregate:
+    filter: [{ range: { "@timestamp": { gte: "now-7d" } } }]
+    countField: events
+    metrics:
+      withTrace: { filter: { term: { log.flags: multiline } } }
+      pods: { cardinality: { field: kubernetes.pod.name } }
+      newest: { max: { field: "@timestamp" } }
+      oldest: { min: { field: "@timestamp" } }
+      versions: { terms: { field: "kubernetes.labels.app_kubernetes_io/version", size: 10 } }
+    project:
+      newestAt: "newest.value_as_string"
+      oldestAt: "oldest.value_as_string"
+  cache: { kind: ttl, seconds: 30 }

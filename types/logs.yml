@@ -1,0 +1,43 @@
+# A service's failures, counted in the log store.
+#
+#   MATCH (s:LoggedService {key: 'petclinic'})-[e:FAILED_LAST_DAY]->(f:LoggedFailure)
+#   RETURN f.failure, e.occurrences, e.pods, e.versions, e.lastSeenAt ORDER BY e.occurrences DESC
+#
+# The figures for one service are on the edge: the same failure can occur in two services.
+
+- name: LoggedService
+  visibility: internal
+  userAnchor: false
+  description: "A service whose logs are in the log store, named by its key: the value of the app label (app.kubernetes.io/name or app), the deployment's name or service.name its events carry. Pin it: (:LoggedService {key:'petclinic'})."
+  properties:
+    key: { identity: true, description: "The service's name as the log events carry it." }
+
+- name: LoggedFailure
+  description: "One failure a service logged, the same failure counted once: the root cause's exception and the frame that threw it. Reached from a LoggedService by FAILED_LAST_HOUR, FAILED_LAST_DAY or FAILED_LAST_WEEK; on the edge are occurrences (every matching event, counted by the log store), pods, versions (the commits running when it occurred, most frequent first), namespaces, firstSeenAt, lastSeenAt, samplePod and content (the newest event's full text, stack trace included)."
+  properties:
+    failure: { identity: true, description: "'<root cause exception> at <the frame that threw it>'." }
+    namespace: "The namespace the count was narrowed to, when one was: `WHERE f.namespace = 'shop'` is applied inside the count."
+    version: "The version the count was narrowed to, when one was: `WHERE f.version = '<label>'` is applied inside the count."
+  virtualJoins:
+    - { anchorLabel: LoggedService, relationship: FAILED_LAST_HOUR, keyField: key, recordKeyField: service, producer: logFailuresLastHour, maxAnchors: 5, maxFanoutTotal: 2500,
+        description: "(s:LoggedService {key})-[e:FAILED_LAST_HOUR]->(f:LoggedFailure): the failures of the last hour." }
+    - { anchorLabel: LoggedService, relationship: FAILED_LAST_DAY, keyField: key, recordKeyField: service, producer: logFailuresLastDay, maxAnchors: 5, maxFanoutTotal: 2500,
+        description: "(s:LoggedService {key})-[e:FAILED_LAST_DAY]->(f:LoggedFailure): the failures of the last 24 hours." }
+    - { anchorLabel: LoggedService, relationship: FAILED_LAST_WEEK, keyField: key, recordKeyField: service, producer: logFailuresLastWeek, maxAnchors: 5, maxFanoutTotal: 2500,
+        description: "(s:LoggedService {key})-[e:FAILED_LAST_WEEK]->(f:LoggedFailure): the failures of the last 7 days." }
+
+- name: LoggedTotals
+  visibility: internal
+  userAnchor: false
+  description: "How much of a service's log the store holds for the last 7 days: events, how many carry a stack trace, pods, the oldest and newest event, and the versions seen."
+  properties:
+    service: { identity: true, description: "The service." }
+    events: { type: int, description: "Every event of the last 7 days." }
+    withTrace: { type: int, description: "Events carrying a stack trace." }
+    pods: { type: int, description: "Distinct pods." }
+    newestAt: "The newest event."
+    oldestAt: "The oldest event within the 7 days."
+    versions: { cardinality: LIST, description: "Version labels seen, most frequent first." }
+  virtualJoins:
+    - { anchorLabel: LoggedService, relationship: HOLDS, keyField: key, recordKeyField: service, producer: logTotals, maxAnchors: 20,
+        description: "(s:LoggedService {key})-[:HOLDS]->(t:LoggedTotals)" }

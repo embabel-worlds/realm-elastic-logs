@@ -1,0 +1,41 @@
+- name: LogStoreFailures
+  description: >-
+    SELECT THIS for "what is failing in production", "which exceptions is this service logging",
+    "how often did this fail today", when the service's logs are in Elasticsearch. One service's
+    failures over a window, the same failure counted once: the root cause and the frame that threw
+    it, how many times (every matching event in the log store, not a sample), on how many pods,
+    at which versions (the commits that were running), first and last seen, and the pod of the
+    newest occurrence. `window` is hour, day or week.
+  params:
+    service: { type: string, description: "The service: the app label, deployment or service name its log events carry." }
+    window: { type: string, default: "day", description: "hour, day or week." }
+  cypher: |
+    MATCH (s:LoggedService {key: $service})
+    CALL {
+      WITH s MATCH (s)-[h:FAILED_LAST_HOUR]->(fh:LoggedFailure) WHERE $window = 'hour'
+      RETURN fh.failure AS failure, h.occurrences AS occurrences, h.pods AS pods, h.versions AS versions, h.namespaces AS namespaces,
+             h.firstSeenAt AS firstSeen, h.lastSeenAt AS lastSeen, h.samplePod AS samplePod
+      UNION
+      WITH s MATCH (s)-[d:FAILED_LAST_DAY]->(fd:LoggedFailure) WHERE $window = 'day'
+      RETURN fd.failure AS failure, d.occurrences AS occurrences, d.pods AS pods, d.versions AS versions, d.namespaces AS namespaces,
+             d.firstSeenAt AS firstSeen, d.lastSeenAt AS lastSeen, d.samplePod AS samplePod
+      UNION
+      WITH s MATCH (s)-[w:FAILED_LAST_WEEK]->(fw:LoggedFailure) WHERE $window = 'week'
+      RETURN fw.failure AS failure, w.occurrences AS occurrences, w.pods AS pods, w.versions AS versions, w.namespaces AS namespaces,
+             w.firstSeenAt AS firstSeen, w.lastSeenAt AS lastSeen, w.samplePod AS samplePod
+    }
+    RETURN failure, occurrences, pods, versions, namespaces, firstSeen, lastSeen, samplePod
+    ORDER BY occurrences DESC
+
+- name: LogStoreCoverage
+  description: >-
+    SELECT THIS for "are this service's logs in the log store", "how many log events do we hold",
+    "is log shipping working". What the log store holds for one service over the last 7 days:
+    events, how many carry a stack trace, pods, the oldest and newest event and the versions seen.
+    No rows, or zero events, means nothing is shipped under that service name.
+  params:
+    service: { type: string, description: "The service: the app label, deployment or service name its log events carry." }
+  cypher: |
+    MATCH (s:LoggedService {key: $service})-[:HOLDS]->(t:LoggedTotals)
+    RETURN t.service AS service, t.events AS events, t.withTrace AS withTrace, t.pods AS pods,
+           t.oldestAt AS oldest, t.newestAt AS newest, t.versions AS versions
