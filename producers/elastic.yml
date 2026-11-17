@@ -6,8 +6,8 @@
 # What failed is read from the event's text by a runtime field, so nothing has to change in how the
 # logs are shipped: the last "Caused by:" (or the first exception when there is none) and the first
 # frame under it. The events are those of a log shipper that keeps a stack trace with the line that
-# logged it (Filebeat's multiline, which marks them ) and stamps the pod's
-# labels (): the version label is the commit that was running.
+# logged it (Filebeat's multiline, which marks them `log.flags: multiline`) and stamps the pod's
+# labels (`kubernetes.labels.*`): the version label is the commit that was running.
 #
 # A count cannot take a time range from the query (a bucket has no single timestamp to check it
 # against), so each window is its own producer.
