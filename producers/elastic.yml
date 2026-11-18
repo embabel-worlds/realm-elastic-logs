@@ -170,3 +170,36 @@
       newestAt: "newest.value_as_string"
       oldestAt: "oldest.value_as_string"
   cache: { kind: ttl, seconds: 30 }
+
+# The newest occurrence of one failure, whole: the text a stack-trace reader needs. Keyed by the
+# failure itself (the value the counts group by), matched exactly, so it is the trace of that failure
+# and no other. One search per failure, over the events of the last 7 days that carry a stack trace.
+- name: logFailureTrace
+  kind: elasticsearch
+  index: "pod-logs*"
+  connection:
+    endpointEnv: LOGS_ES_URL
+    apiKeyEnv: LOGS_ES_API_KEY
+    usernameEnv: LOGS_ES_USERNAME
+    passwordEnv: LOGS_ES_PASSWORD
+    timeoutSeconds: 60
+  retrieval:
+    mode: bm25
+    fields: ["failure"]
+  hits:
+    anchorKeyField: failure
+  aggregate:
+    filter: [{ term: { log.flags: multiline } }, { range: { "@timestamp": { gte: "now-7d" } } }]
+    runtimeMappings:
+      failure:
+        type: keyword
+        script:
+          source: "String m = params._source.message; if (m == null) { return; } String n = \"\" + (char) 10; String t = n + (char) 9 + \"at \"; String cb = n + \"Caused by: \"; int c = m.lastIndexOf(cb); int s; if (c >= 0) { s = c + cb.length(); } else { int a = m.indexOf(t); if (a < 1) { return; } s = m.lastIndexOf(n, a - 1) + 1; } int nl = m.indexOf(n, s); if (nl < 0) { nl = m.length(); } int e = m.indexOf(\":\", s); if (e < 0 || e > nl) { e = nl; } String ex = m.substring(s, e).trim(); int at = m.indexOf(t, s); String fr = \"\"; if (at >= 0) { int fe = m.indexOf(n, at + 1); if (fe < 0) { fe = m.length(); } fr = m.substring(at + t.length(), fe).trim(); } if (ex.length() == 0) { return; } emit(ex + \" at \" + fr);"
+    countField: occurrences
+    metrics:
+      newest: { top_hits: { size: 1, sort: [{ "@timestamp": desc }], _source: [message, kubernetes.pod.name, "@timestamp"] } }
+    project:
+      content: "newest.hits.hits[0]._source.message"
+      pod: "newest.hits.hits[0]._source.kubernetes.pod.name"
+      at: "newest.hits.hits[0]._source.@timestamp"
+  cache: { kind: ttl, seconds: 300 }

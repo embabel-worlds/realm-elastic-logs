@@ -13,11 +13,9 @@
     key: { identity: true, description: "The service's name as the log events carry it." }
 
 - name: LoggedFailure
-  description: "One failure a service logged, the same failure counted once: the root cause's exception and the frame that threw it. Reached from a LoggedService by FAILED_LAST_HOUR, FAILED_LAST_DAY or FAILED_LAST_WEEK; on the edge are occurrences (every matching event, counted by the log store), pods, versions (the commits running when it occurred, most frequent first), namespaces, firstSeenAt, lastSeenAt, samplePod and content (the newest event's full text, stack trace included)."
+  description: "One failure a service logged, the same failure counted once: the root cause's exception and the frame that threw it. Reached from a LoggedService by FAILED_LAST_HOUR, FAILED_LAST_DAY or FAILED_LAST_WEEK; on the edge are occurrences (every matching event, counted by the log store), pods, versions (the commits running when it occurred, most frequent first), namespaces, firstSeenAt, lastSeenAt, samplePod and content (the newest event's full text). For the trace as a node, follow NEWEST_TRACE to a LoggedTrace."
   properties:
     failure: { identity: true, description: "'<root cause exception> at <the frame that threw it>'." }
-    content: "The newest occurrence's full text, stack trace included: what a stack-trace reader is keyed by."
-    samplePod: "The pod of the newest occurrence."
     namespace: "The namespace the count was narrowed to, when one was: `WHERE f.namespace = 'shop'` is applied inside the count."
     version: "The version the count was narrowed to, when one was: `WHERE f.version = '<label>'` is applied inside the count."
   virtualJoins:
@@ -27,6 +25,20 @@
         description: "(s:LoggedService {key})-[e:FAILED_LAST_DAY]->(f:LoggedFailure): the failures of the last 24 hours." }
     - { anchorLabel: LoggedService, relationship: FAILED_LAST_WEEK, keyField: key, recordKeyField: service, producer: logFailuresLastWeek, maxAnchors: 5, maxFanoutTotal: 2500,
         description: "(s:LoggedService {key})-[e:FAILED_LAST_WEEK]->(f:LoggedFailure): the failures of the last 7 days." }
+
+- name: LoggedTrace
+  visibility: internal
+  userAnchor: false
+  description: "The newest occurrence of one failure in the last 7 days, whole: its text with the stack trace, the pod and the time. Reached from (:LoggedFailure)-[:NEWEST_TRACE]->. `content` is what a stack-trace reader is keyed by."
+  properties:
+    failure: { identity: true, description: "The failure it is the newest occurrence of." }
+    content: "The event's full text, stack trace included."
+    pod: "The pod that logged it."
+    at: "When."
+    occurrences: { type: int, description: "Occurrences of this failure in the last 7 days, in every service." }
+  virtualJoins:
+    - { anchorLabel: LoggedFailure, relationship: NEWEST_TRACE, keyField: failure, recordKeyField: failure, producer: logFailureTrace, maxAnchors: 100,
+        description: "(f:LoggedFailure)-[:NEWEST_TRACE]->(t:LoggedTrace): the newest occurrence's text." }
 
 - name: LoggedTotals
   visibility: internal

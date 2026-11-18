@@ -12,17 +12,17 @@
   cypher: |
     MATCH (s:LoggedService {key: $service})
     CALL {
-      WITH s WHERE $window = 'hour'
+      WITH s WITH s WHERE $window = 'hour'
       MATCH (s)-[h:FAILED_LAST_HOUR]->(fh:LoggedFailure)
       RETURN fh.failure AS failure, h.occurrences AS occurrences, h.pods AS pods, h.versions AS versions, h.namespaces AS namespaces,
              h.firstSeenAt AS firstSeen, h.lastSeenAt AS lastSeen, h.samplePod AS samplePod
       UNION
-      WITH s WHERE $window = 'day'
+      WITH s WITH s WHERE $window = 'day'
       MATCH (s)-[d:FAILED_LAST_DAY]->(fd:LoggedFailure)
       RETURN fd.failure AS failure, d.occurrences AS occurrences, d.pods AS pods, d.versions AS versions, d.namespaces AS namespaces,
              d.firstSeenAt AS firstSeen, d.lastSeenAt AS lastSeen, d.samplePod AS samplePod
       UNION
-      WITH s WHERE $window = 'week'
+      WITH s WITH s WHERE $window = 'week'
       MATCH (s)-[w:FAILED_LAST_WEEK]->(fw:LoggedFailure)
       RETURN fw.failure AS failure, w.occurrences AS occurrences, w.pods AS pods, w.versions AS versions, w.namespaces AS namespaces,
              w.firstSeenAt AS firstSeen, w.lastSeenAt AS lastSeen, w.samplePod AS samplePod
