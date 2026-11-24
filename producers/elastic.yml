@@ -202,4 +202,6 @@
       content: "newest.hits.hits[0]._source.message"
       pod: "newest.hits.hits[0]._source.kubernetes.pod.name"
       at: "newest.hits.hits[0]._source.@timestamp"
+  # Keyed by the failure itself; a LoggedTrace has no other property the search could narrow by.
+  pushdown: []
   cache: { kind: ttl, seconds: 300 }
