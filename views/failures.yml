@@ -1,14 +1,15 @@
 - name: LogStoreFailures
   description: >-
-    SELECT THIS for "what is failing in production", "which exceptions is this service logging",
+    One service's failures over an hour, day or week, counted in the log store. SELECT
+    THIS for "what is failing in production", "which exceptions is this service logging",
     "how often did this fail today", when the service's logs are in Elasticsearch. One service's
     failures over a window, the same failure counted once: the root cause and the frame that threw
     it, how many times (every matching event in the log store, not a sample), on how many pods,
     at which versions (the commits that were running), first and last seen, and the pod of the
-    newest occurrence. `window` is hour, day or week.
+    newest occurrence. `window` is hour, day or week; up to 500 distinct failures per window.
   params:
-    service: { type: string, description: "The service: the app label, deployment or service name its log events carry." }
-    window: { type: string, default: "day", description: "hour, day or week." }
+    service: { type: string, required: true, description: "The service: the app label, deployment or service name its log events carry, matched exactly." }
+    window: { type: string, default: "day", description: "hour, day or week, exactly; anything else returns no rows." }
   cypher: |
     MATCH (s:LoggedService {key: $service})
     CALL {
@@ -32,12 +33,14 @@
 
 - name: LogStoreCoverage
   description: >-
-    SELECT THIS for "are this service's logs in the log store", "how many log events do we hold",
+    How much of one service's log the store holds over the last 7 days. SELECT THIS for "are this
+    service's logs in the log store", "how many log events do we hold",
     "is log shipping working". What the log store holds for one service over the last 7 days:
     events, how many carry a stack trace, pods, the oldest and newest event and the versions seen.
-    No rows, or zero events, means nothing is shipped under that service name.
+    No rows, or zero events, means nothing is shipped under that service name. Fixed at 7 days:
+    an older window is not counted here.
   params:
-    service: { type: string, description: "The service: the app label, deployment or service name its log events carry." }
+    service: { type: string, required: true, description: "The service: the app label, deployment or service name its log events carry, matched exactly." }
   cypher: |
     MATCH (s:LoggedService {key: $service})-[:HOLDS]->(t:LoggedTotals)
     RETURN t.service AS service, t.events AS events, t.withTrace AS withTrace, t.pods AS pods,

@@ -10,7 +10,7 @@ description: |
   it and carry the pod's labels, which is what Filebeat's Kubernetes discovery produces.
 
   Read-only. Give it an API key or a user that can read the log indices.
-version: 0.1.0
+version: 0.1.1
 maturity: experimental
 url: https://github.com/embabel-worlds/realm-elastic-logs
 author: Rod Johnson
